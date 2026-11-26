@@ -2,15 +2,20 @@
 # install.sh - Installation script for stopwords.bash
 set -euo pipefail
 shopt -s inherit_errexit shift_verbose extglob nullglob
+# The caller's PATH is kept only to report where they will find the installed
+# script; every command here runs under the system PATH (this script may sudo)
+declare -r USER_PATH=${PATH:-}
+declare -rx PATH=/usr/local/bin:/usr/bin:/bin
 
 # Script metadata
 readonly VERSION='1.0.1'
 readonly SCRIPT_NAME='install.sh'
 readonly PROJECT_NAME='stopwords'
 
-# Get script directory
+# Get script directory (error() is not defined yet, so the failure message is inline)
 declare -- SCRIPT_DIR
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) \
+  || { >&2 echo "$SCRIPT_NAME: cannot resolve script directory"; exit 1; }
 readonly SCRIPT_DIR
 
 # Installation configuration
@@ -25,30 +30,30 @@ readonly SOURCE_DATA="$SCRIPT_DIR/stopwords_data"
 readonly SOURCE_README="$SCRIPT_DIR/README.md"
 readonly SOURCE_LICENSE="$SCRIPT_DIR/LICENSE"
 
-# Color output (if terminal supports it)
+# Color output (if terminal supports it); all messages go to stderr
 declare -i USE_COLOR=0
-if [[ -t 1 ]]; then
+if [[ -t 2 ]]; then
   USE_COLOR=1
 fi
 
-# Output functions
+# Output functions: status text goes to stderr, keeping stdout for data
 msg() {
-  printf '%s\n' "$*"
+  >&2 printf '%s\n' "$*"
 }
 
 info() {
   if ((USE_COLOR)); then
-    printf '\033[1;34m◉\033[0m %s\n' "$*"
+    >&2 printf '\033[1;34m◉\033[0m %s\n' "$*"
   else
-    printf '◉ %s\n' "$*"
+    >&2 printf '◉ %s\n' "$*"
   fi
 }
 
 success() {
   if ((USE_COLOR)); then
-    printf '\033[1;32m✓\033[0m %s\n' "$*"
+    >&2 printf '\033[1;32m✓\033[0m %s\n' "$*"
   else
-    printf '✓ %s\n' "$*"
+    >&2 printf '✓ %s\n' "$*"
   fi
 }
 
@@ -75,21 +80,41 @@ needs_sudo() {
   return 0
 }
 
-# Execute command with sudo if needed
+# Execute command with sudo if needed; report a failure with the command line
 run_install() {
   local -- target_dir=$1
   shift
+  local -i rc=0
 
   if needs_sudo "$target_dir" 2>/dev/null || ! [[ -w "$target_dir" ]]; then
-    if [[ $EUID -ne 0 ]]; then
+    if ((EUID)); then
       info "Requesting sudo privileges for installation to $target_dir"
-      sudo "$@"
+      sudo -- "$@" || rc=$?
     else
-      "$@"
+      "$@" || rc=$?
     fi
   else
-    "$@"
+    "$@" || rc=$?
   fi
+
+  ((rc == 0)) || error "Failed (exit $rc): ${*@Q}"
+  return "$rc"
+}
+
+# Print the first executable NAME on the caller's PATH, as `command -v` would
+find_in_user_path() {
+  local -- name=$1 dir
+  local -a dirs
+  IFS=: read -ra dirs <<< "$USER_PATH"
+  for dir in "${dirs[@]}"; do
+    # An empty element means the current directory; never report that
+    [[ -n $dir ]] || continue
+    if [[ -f $dir/$name && -x $dir/$name ]]; then
+      echo "$dir/$name"
+      return 0
+    fi
+  done
+  return 1
 }
 
 # Detect if NLTK stopwords already installed
@@ -102,11 +127,13 @@ detect_nltk_stopwords() {
   )
 
   local -- path
+  local -i count
   for path in "${nltk_paths[@]}"; do
     [[ -z "$path" ]] && continue
+    # find takes no --; a relative NLTK_DATA must not be read as an option
+    [[ $path == /* ]] || path=./$path
     if [[ -d "$path" ]]; then
-      local -i count
-      count=$(find "$path" -type f ! -name README 2>/dev/null | wc -l)
+      count=$(find "$path" -type f ! -name README 2>/dev/null | wc -l) || continue
       if ((count >= 30)); then
         echo "$path"
         return 0
@@ -210,19 +237,21 @@ cmd_install() {
 
     # Create bin directory if needed
     if [[ ! -d "$BIN_DIR" ]]; then
-      run_install "$(dirname "$BIN_DIR")" mkdir -p "$BIN_DIR"
+      run_install "${BIN_DIR%/*}" mkdir -p -- "$BIN_DIR" || return 1
     fi
 
-    run_install "$BIN_DIR" install -m 755 "$SOURCE_SCRIPT" "$BIN_DIR/$PROJECT_NAME"
+    run_install "$BIN_DIR" install -m 755 -- "$SOURCE_SCRIPT" "$BIN_DIR/$PROJECT_NAME" || return 1
     success "Script installed to $BIN_DIR/$PROJECT_NAME"
 
     # Install documentation
     if [[ -f "$SOURCE_README" ]]; then
       if [[ ! -d "$DOC_DIR" ]]; then
-        run_install "$(dirname "$DOC_DIR")" mkdir -p "$DOC_DIR"
+        run_install "${DOC_DIR%/*}" mkdir -p -- "$DOC_DIR" || return 1
       fi
-      run_install "$DOC_DIR" cp "$SOURCE_README" "$DOC_DIR/"
-      [[ -f "$SOURCE_LICENSE" ]] && run_install "$DOC_DIR" cp "$SOURCE_LICENSE" "$DOC_DIR/"
+      run_install "$DOC_DIR" cp -- "$SOURCE_README" "$DOC_DIR/" || return 1
+      if [[ -f "$SOURCE_LICENSE" ]]; then
+        run_install "$DOC_DIR" cp -- "$SOURCE_LICENSE" "$DOC_DIR/" || return 1
+      fi
       success "Documentation installed to $DOC_DIR"
     fi
 
@@ -243,20 +272,20 @@ cmd_install() {
   info "Creating installation directories..."
 
   if [[ ! -d "$BIN_DIR" ]]; then
-    run_install "$(dirname "$BIN_DIR")" mkdir -p "$BIN_DIR"
+    run_install "${BIN_DIR%/*}" mkdir -p -- "$BIN_DIR" || return 1
   fi
 
   if [[ ! -d "$DOC_DIR" ]]; then
-    run_install "$(dirname "$DOC_DIR")" mkdir -p "$DOC_DIR"
+    run_install "${DOC_DIR%/*}" mkdir -p -- "$DOC_DIR" || return 1
   fi
 
   if [[ ! -d "$DATA_DIR" ]]; then
-    run_install "$(dirname "$DATA_DIR")" mkdir -p "$DATA_DIR"
+    run_install "${DATA_DIR%/*}" mkdir -p -- "$DATA_DIR" || return 1
   fi
 
   # Install script
   info "Installing script to $BIN_DIR/$PROJECT_NAME..."
-  run_install "$BIN_DIR" install -m 755 "$SOURCE_SCRIPT" "$BIN_DIR/$PROJECT_NAME"
+  run_install "$BIN_DIR" install -m 755 -- "$SOURCE_SCRIPT" "$BIN_DIR/$PROJECT_NAME" || return 1
   success "Script installed"
 
   # Install data files
@@ -265,7 +294,7 @@ cmd_install() {
   local -i count=0
   for file in "$SOURCE_DATA"/*; do
     [[ -f "$file" ]] || continue
-    run_install "$DATA_DIR" cp "$file" "$DATA_DIR/"
+    run_install "$DATA_DIR" cp -- "$file" "$DATA_DIR/" || return 1
     ((count+=1))
   done
   success "Installed $count data files to $DATA_DIR"
@@ -273,8 +302,10 @@ cmd_install() {
   # Install documentation
   if [[ -f "$SOURCE_README" ]]; then
     info "Installing documentation..."
-    run_install "$DOC_DIR" cp "$SOURCE_README" "$DOC_DIR/"
-    [[ -f "$SOURCE_LICENSE" ]] && run_install "$DOC_DIR" cp "$SOURCE_LICENSE" "$DOC_DIR/"
+    run_install "$DOC_DIR" cp -- "$SOURCE_README" "$DOC_DIR/" || return 1
+    if [[ -f "$SOURCE_LICENSE" ]]; then
+      run_install "$DOC_DIR" cp -- "$SOURCE_LICENSE" "$DOC_DIR/" || return 1
+    fi
     success "Documentation installed to $DOC_DIR"
   fi
 
@@ -283,7 +314,7 @@ cmd_install() {
   msg ""
 
   # Check if installed location is in PATH
-  if [[ ":$PATH:" != *":$BIN_DIR:"* ]]; then
+  if [[ ":$USER_PATH:" != *":$BIN_DIR:"* ]]; then
     warning "Note: $BIN_DIR is not in your PATH"
     msg "    Add this to your ~/.bashrc or ~/.profile:"
     msg "    export PATH=\"$BIN_DIR:\$PATH\""
@@ -325,7 +356,7 @@ cmd_uninstall() {
   # Remove script
   if [[ -f "$BIN_DIR/$PROJECT_NAME" ]]; then
     info "Removing script from $BIN_DIR..."
-    run_install "$BIN_DIR" rm -f "$BIN_DIR/$PROJECT_NAME"
+    run_install "$BIN_DIR" rm -f -- "$BIN_DIR/$PROJECT_NAME" || return 1
     success "Script removed"
     ((removed+=1))
   else
@@ -335,7 +366,7 @@ cmd_uninstall() {
   # Remove documentation
   if [[ -d "$DOC_DIR" ]]; then
     info "Removing documentation from $DOC_DIR..."
-    run_install "$(dirname "$DOC_DIR")" rm -rf "$DOC_DIR"
+    run_install "${DOC_DIR%/*}" rm -rf -- "$DOC_DIR" || return 1
     success "Documentation removed"
     ((removed+=1))
   else
@@ -348,10 +379,11 @@ cmd_uninstall() {
     warning "Stopwords data found at: $DATA_DIR"
     msg "    Remove data directory? [y/N] "
     local -- response
-    read -r response
+    # No answer (EOF on stdin) means no, rather than aborting under set -e
+    read -r response || response=''
     if [[ "$response" =~ ^[Yy] ]]; then
       info "Removing stopwords data..."
-      run_install "$(dirname "$DATA_DIR")" rm -rf "$DATA_DIR"
+      run_install "${DATA_DIR%/*}" rm -rf -- "$DATA_DIR" || return 1
       success "Data removed"
       ((removed+=1))
     else
@@ -386,10 +418,9 @@ cmd_check() {
     ((errors+=1))
   fi
 
-  # Check if in PATH
-  if command -v "$PROJECT_NAME" >/dev/null 2>&1; then
-    local -- found_path
-    found_path=$(command -v "$PROJECT_NAME")
+  # Check if in the caller's PATH
+  local -- found_path=''
+  if found_path=$(find_in_user_path "$PROJECT_NAME"); then
     success "Script in PATH: $found_path"
   else
     warning "Script not found in PATH"
@@ -400,9 +431,11 @@ cmd_check() {
 
   # Check data directory
   if [[ -d "$DATA_DIR" ]]; then
-    local -i file_count
-    file_count=$(find "$DATA_DIR" -type f ! -name README | wc -l)
-    if ((file_count >= 33)); then
+    local -i file_count=0
+    if ! file_count=$(find "$DATA_DIR" -type f ! -name README | wc -l); then
+      error "Cannot read data directory: $DATA_DIR"
+      ((errors+=1))
+    elif ((file_count >= 33)); then
       success "Data directory found: $DATA_DIR ($file_count files)"
     else
       error "Data directory incomplete: $DATA_DIR (expected 33+ files, found $file_count)"
@@ -429,10 +462,10 @@ cmd_check() {
     fi
   fi
 
-  # Test functionality
-  if command -v "$PROJECT_NAME" >/dev/null 2>&1; then
+  # Test functionality of the copy the caller will run
+  if [[ -n $found_path ]]; then
     info "Testing basic functionality..."
-    if "$PROJECT_NAME" 'the quick brown fox' >/dev/null 2>&1; then
+    if "$found_path" 'the quick brown fox' >/dev/null 2>&1; then
       success "Basic test passed"
     else
       error "Basic test failed"
@@ -460,6 +493,9 @@ cmd_check() {
 # Main
 main() {
   local -- command="${1:-install}"
+
+  # PREFIX comes from the environment and ends up in mkdir/cp/rm operands
+  [[ $PREFIX == /* ]] || { error "PREFIX must be an absolute path: ${PREFIX@Q}"; return 22; }
 
   case "$command" in
     install)
