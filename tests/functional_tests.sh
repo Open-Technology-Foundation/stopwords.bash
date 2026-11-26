@@ -2,9 +2,11 @@
 # Comprehensive functional test suite for stopwords
 set -euo pipefail
 shopt -s inherit_errexit shift_verbose extglob nullglob
+declare -rx PATH=/usr/local/bin:/usr/bin:/bin
 
-# Script metadata
-SCRIPT_PATH=$(readlink -en -- "${BASH_SOURCE[0]}")
+# Script metadata (error() is not defined yet, so the failure message is inline)
+SCRIPT_PATH=$(readlink -en -- "${BASH_SOURCE[0]}") \
+  || { >&2 echo 'functional_tests.sh: cannot resolve script path'; exit 1; }
 SCRIPT_NAME=${SCRIPT_PATH##*/}
 SCRIPT_DIR=${SCRIPT_PATH%/*}
 LIB_DIR=${SCRIPT_DIR%/*}
@@ -21,6 +23,9 @@ readonly NC='\033[0m' # No Color
 declare -i TESTS_RUN=0
 declare -i TESTS_PASSED=0
 declare -i TESTS_FAILED=0
+
+# Stdout of the last run_bin call
+declare -- ACTUAL=''
 
 # Error message to stderr
 error() {
@@ -108,16 +113,28 @@ assert_exit_code() {
   fi
 }
 
+# Run the binary under test, capturing stdout in ACTUAL. A non-zero exit is
+# recorded as a failed test of its own, so a crash cannot pass a test that
+# only checks for the absence of something
+run_bin() {
+  local -i rc=0
+  ACTUAL=$("$STOPWORDS_BIN" "$@") || rc=$?
+  ((rc)) || return 0
+  ((TESTS_RUN+=1))
+  ((TESTS_FAILED+=1))
+  print_failure "stopwords ${*@Q} exited with status $rc"
+  return 1
+}
+
 # Test basic functionality
 test_basic_filtering() {
   print_header "Testing basic filtering"
 
   local -- input='the quick brown fox jumps over the lazy dog'
   local -- expected='quick brown fox jumps lazy dog'
-  local -- actual
-  actual=$("$STOPWORDS_BIN" "$input")
+  run_bin "$input" || return 1
 
-  assert_equals "$expected" "$actual" "Basic English stopword filtering"
+  assert_equals "$expected" "$ACTUAL" "Basic English stopword filtering"
 }
 
 # Test stdin input
@@ -126,10 +143,9 @@ test_stdin_input() {
 
   local -- input='the quick brown fox'
   local -- expected='quick brown fox'
-  local -- actual
-  actual=$(echo "$input" | "$STOPWORDS_BIN")
+  run_bin <<< "$input" || return 1
 
-  assert_equals "$expected" "$actual" "Stdin input"
+  assert_equals "$expected" "$ACTUAL" "Stdin input"
 }
 
 # Test punctuation handling
@@ -139,15 +155,14 @@ test_punctuation() {
   # Default: remove punctuation
   local -- input='Hello, world! How are you?'
   local -- expected='hello world'
-  local -- actual
-  actual=$("$STOPWORDS_BIN" "$input")
-  assert_equals "$expected" "$actual" "Default punctuation removal"
+  run_bin "$input" || return 1
+  assert_equals "$expected" "$ACTUAL" "Default punctuation removal" ||:
 
   # Keep punctuation
   # Note: With -p, punctuation stays attached, so 'you?' doesn't match stopword 'you'
   expected='hello, world! you?'
-  actual=$("$STOPWORDS_BIN" -p "$input")
-  assert_equals "$expected" "$actual" "Keep punctuation with -p flag"
+  run_bin -p "$input" || return 1
+  assert_equals "$expected" "$ACTUAL" "Keep punctuation with -p flag"
 }
 
 # Test list output
@@ -156,10 +171,9 @@ test_list_output() {
 
   local -- input='the quick brown fox'
   local -- expected=$'quick\nbrown\nfox'
-  local -- actual
-  actual=$("$STOPWORDS_BIN" -w "$input")
+  run_bin -w "$input" || return 1
 
-  assert_equals "$expected" "$actual" "List output format"
+  assert_equals "$expected" "$ACTUAL" "List output format"
 }
 
 # Test word counting
@@ -167,13 +181,12 @@ test_word_counting() {
   print_header "Testing word counting (-c flag)"
 
   local -- input='quick brown fox quick brown quick'
-  local -- actual
-  actual=$("$STOPWORDS_BIN" -c "$input")
+  run_bin -c "$input" || return 1
 
   # Should contain count for each word
-  assert_contains "$actual" "3 quick" "Count for 'quick'"
-  assert_contains "$actual" "2 brown" "Count for 'brown'"
-  assert_contains "$actual" "1 fox" "Count for 'fox'"
+  assert_contains "$ACTUAL" "3 quick" "Count for 'quick'" ||:
+  assert_contains "$ACTUAL" "2 brown" "Count for 'brown'" ||:
+  assert_contains "$ACTUAL" "1 fox" "Count for 'fox'"
 }
 
 # Test language selection
@@ -182,13 +195,13 @@ test_language_selection() {
 
   # Test Spanish
   local -- input='el rápido zorro marrón'
-  local -- actual
-  actual=$("$STOPWORDS_BIN" -l spanish "$input")
+  run_bin -l spanish "$input" || return 1
 
   # 'el' should be filtered as Spanish stopword
-  [[ "$actual" != *"el"* ]] || {
+  [[ "$ACTUAL" != *"el"* ]] || {
     print_failure "Spanish stopword filtering"
     error "  'el' should have been filtered"
+    ((TESTS_RUN+=1))
     ((TESTS_FAILED+=1))
     return 1
   }
@@ -204,10 +217,9 @@ test_indonesian_language() {
 
   local -- input='yang ini adalah contoh teks dalam bahasa indonesia'
   local -- expected='contoh teks bahasa indonesia'
-  local -- actual
-  actual=$("$STOPWORDS_BIN" -l indonesian "$input")
+  run_bin -l indonesian "$input" || return 1
 
-  assert_equals "$expected" "$actual" "Indonesian stopword filtering"
+  assert_equals "$expected" "$ACTUAL" "Indonesian stopword filtering"
 }
 
 # Test empty input
@@ -215,12 +227,11 @@ test_empty_input() {
   print_header "Testing empty input"
 
   local -- actual
-  local -i exit_code
+  local -i exit_code=0
 
   actual=$(echo '' | "$STOPWORDS_BIN") || exit_code=$?
-  exit_code=${exit_code:-0}
 
-  assert_equals '' "$actual" "Empty input produces empty output"
+  assert_equals '' "$actual" "Empty input produces empty output" ||:
   assert_exit_code 0 "$exit_code" "Empty input exits with 0"
 }
 
@@ -228,21 +239,19 @@ test_empty_input() {
 test_version_flag() {
   print_header "Testing version flag"
 
-  local -- actual
-  actual=$("$STOPWORDS_BIN" -V)
+  run_bin -V || return 1
 
-  assert_contains "$actual" "1.0.1" "Version output contains version number"
+  assert_contains "$ACTUAL" "1.0.1" "Version output contains version number"
 }
 
 # Test help flag
 test_help_flag() {
   print_header "Testing help flag"
 
-  local -- actual
-  actual=$("$STOPWORDS_BIN" -h)
+  run_bin -h || return 1
 
-  assert_contains "$actual" "Usage:" "Help output contains usage"
-  assert_contains "$actual" "Examples:" "Help output contains examples"
+  assert_contains "$ACTUAL" "Usage:" "Help output contains usage" ||:
+  assert_contains "$ACTUAL" "Examples:" "Help output contains examples"
 }
 
 # Test combined flags
@@ -251,11 +260,10 @@ test_combined_flags() {
 
   local -- input='the quick brown fox'
   local -- expected=$'quick\nbrown\nfox'
-  local -- actual
 
   # Test -wp combination (list + keep punctuation)
-  actual=$("$STOPWORDS_BIN" -w "$input")
-  assert_equals "$expected" "$actual" "Combined flags work correctly"
+  run_bin -w "$input" || return 1
+  assert_equals "$expected" "$ACTUAL" "Combined flags work correctly"
 }
 
 # Test case insensitivity
@@ -264,10 +272,9 @@ test_case_insensitivity() {
 
   local -- input='The QUICK Brown FOX'
   local -- expected='quick brown fox'
-  local -- actual
-  actual=$("$STOPWORDS_BIN" "$input")
+  run_bin "$input" || return 1
 
-  assert_equals "$expected" "$actual" "Case insensitive processing"
+  assert_equals "$expected" "$ACTUAL" "Case insensitive processing"
 }
 
 # Test possessive handling
@@ -275,13 +282,12 @@ test_possessive_handling() {
   print_header "Testing possessive handling"
 
   local -- input="John's car is fast"
-  local -- actual
-  actual=$("$STOPWORDS_BIN" "$input")
+  run_bin "$input" || return 1
 
   # Should handle possessive 's
-  assert_contains "$actual" "john" "Possessive 's handled"
-  assert_contains "$actual" "car" "Word after possessive preserved"
-  assert_contains "$actual" "fast" "Remaining words preserved"
+  assert_contains "$ACTUAL" "john" "Possessive 's handled" ||:
+  assert_contains "$ACTUAL" "car" "Word after possessive preserved" ||:
+  assert_contains "$ACTUAL" "fast" "Remaining words preserved"
 }
 
 # Test special characters
@@ -289,13 +295,13 @@ test_special_characters() {
   print_header "Testing special characters"
 
   local -- input='data@processing #algorithm'
-  local -- actual
-  actual=$("$STOPWORDS_BIN" "$input")
+  run_bin "$input" || return 1
 
   # Special characters should be removed (default behavior)
-  [[ "$actual" != *"@"* ]] || {
+  [[ "$ACTUAL" != *"@"* ]] || {
     print_failure "Special character removal"
     error "  '@' should have been removed"
+    ((TESTS_RUN+=1))
     ((TESTS_FAILED+=1))
     return 1
   }
@@ -310,16 +316,15 @@ test_invalid_language() {
   print_header "Testing invalid language fallback"
 
   local -- input='the quick brown fox'
-  local -- actual
-  local -i exit_code=0
 
   # Should warn but still process with English fallback
-  actual=$("$STOPWORDS_BIN" -l nonexistent "$input" 2>/dev/null) || exit_code=$?
+  run_bin -l nonexistent "$input" 2>/dev/null || return 1
 
   # Should still produce output with fallback
-  [[ -n "$actual" ]] || {
+  [[ -n "$ACTUAL" ]] || {
     print_failure "Invalid language fallback"
     error "  Should fall back to English"
+    ((TESTS_RUN+=1))
     ((TESTS_FAILED+=1))
     return 1
   }
@@ -335,10 +340,9 @@ test_multiline_input() {
 
   local -- input=$'the quick brown fox\njumps over the lazy dog'
   local -- expected='quick brown fox jumps lazy dog'
-  local -- actual
-  actual=$("$STOPWORDS_BIN" "$input")
+  run_bin "$input" || return 1
 
-  assert_equals "$expected" "$actual" "Multiline input processing"
+  assert_equals "$expected" "$ACTUAL" "Multiline input processing"
 }
 
 # Test multiple spaces
@@ -347,10 +351,9 @@ test_multiple_spaces() {
 
   local -- input='the    quick     brown    fox'
   local -- expected='quick brown fox'
-  local -- actual
-  actual=$("$STOPWORDS_BIN" "$input")
+  run_bin "$input" || return 1
 
-  assert_equals "$expected" "$actual" "Multiple spaces handled correctly"
+  assert_equals "$expected" "$ACTUAL" "Multiple spaces handled correctly"
 }
 
 # Test stopwords binary exists
@@ -375,25 +378,18 @@ main() {
   print_header "Stopwords Functional Test Suite"
   echo ""
 
-  # Run all tests
-  test_binary_exists
-  test_basic_filtering
-  test_stdin_input
-  test_punctuation
-  test_list_output
-  test_word_counting
-  test_language_selection
-  test_indonesian_language
-  test_empty_input
-  test_version_flag
-  test_help_flag
-  test_combined_flags
-  test_case_insensitivity
-  test_possessive_handling
-  test_special_characters
-  test_invalid_language
-  test_multiline_input
-  test_multiple_spaces
+  # Run all tests. A failing test returns 1; carry on so the summary reports
+  # every failure, and let TESTS_FAILED decide the exit status
+  local -- t
+  for t in test_binary_exists test_basic_filtering test_stdin_input \
+           test_punctuation test_list_output test_word_counting \
+           test_language_selection test_indonesian_language test_empty_input \
+           test_version_flag test_help_flag test_combined_flags \
+           test_case_insensitivity test_possessive_handling \
+           test_special_characters test_invalid_language \
+           test_multiline_input test_multiple_spaces; do
+    "$t" ||:
+  done
 
   # Print summary
   echo ""
