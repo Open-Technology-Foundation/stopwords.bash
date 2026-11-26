@@ -4,7 +4,7 @@ set -euo pipefail
 shopt -s inherit_errexit shift_verbose extglob nullglob
 
 # Script metadata
-readonly VERSION='1.0.0'
+readonly VERSION='1.0.1'
 readonly SCRIPT_NAME='install.sh'
 readonly PROJECT_NAME='stopwords'
 

@@ -231,7 +231,7 @@ test_version_flag() {
   local -- actual
   actual=$("$STOPWORDS_BIN" -V)
 
-  assert_contains "$actual" "1.0.0" "Version output contains version number"
+  assert_contains "$actual" "1.0.1" "Version output contains version number"
 }
 
 # Test help flag
