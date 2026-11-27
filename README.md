@@ -36,7 +36,7 @@ sudo ./install.sh install
 PREFIX=$HOME/.local ./install.sh install
 ```
 
-This installs the script to `$PREFIX/bin/stopwords` and stopwords data to `$PREFIX/share/stopwords/` (32 languages, ~170KB). If Python NLTK stopwords are already installed, data installation is automatically skipped.
+This installs the script to `$PREFIX/bin/stopwords` and stopwords data to `$PREFIX/share/stopwords/` (32 languages, ~170KB). NLTK is not needed: the bundled data is always installed, and the script uses it first.
 
 You can also run `./stopwords` straight from a checkout without installing; it finds the bundled `stopwords_data/` beside itself.
 
@@ -159,26 +159,24 @@ done
 
 **Stopwords data not found?**
 
-The script uses the first of these locations that exists:
-1. `$NLTK_DATA/corpora/stopwords/` (custom NLTK path)
-2. `/usr/share/nltk_data/corpora/stopwords/` (system NLTK)
-3. `<prefix>/share/stopwords/`, where the script is installed as `<prefix>/bin/stopwords` (bundled data, as installed)
-4. `stopwords_data/` beside the script (a checkout)
-5. `/usr/local/share/stopwords/`
-6. `/usr/share/stopwords/` (installs before this layout)
+The script uses the first of these locations that exists. The bundled data comes first; NLTK data is optional, used only when no bundled data is found:
+1. `<prefix>/share/stopwords/`, where the script is installed as `<prefix>/bin/stopwords` (bundled data, as installed)
+2. `stopwords_data/` beside the script (a checkout)
+3. `/usr/local/share/stopwords/`
+4. `/usr/share/stopwords/` (installs before this layout)
+5. `$NLTK_DATA/corpora/stopwords/` (optional NLTK data)
+6. `/usr/share/nltk_data/corpora/stopwords/` (optional system NLTK data)
 
 Symlinks to the script are resolved first, so a link in another directory still finds the data.
 
 Solutions:
 ```bash
-# Install this package
+# Install this package, which includes the data
 sudo ./install.sh install
 
-# OR use Python NLTK
-pip install nltk && python -m nltk.downloader stopwords
-
-# OR set NLTK_DATA manually
-export NLTK_DATA=/path/to/your/nltk_data
+# OR point NLTK_DATA at existing NLTK data
+# (python -m nltk.downloader stopwords puts it in ~/nltk_data)
+export NLTK_DATA=$HOME/nltk_data
 ```
 
 **User-local install not in PATH?**

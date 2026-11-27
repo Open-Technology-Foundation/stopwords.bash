@@ -28,6 +28,17 @@ declare -i TESTS_FAILED=0
 # Stdout of the last run_bin call
 declare -- ACTUAL=''
 
+# Scratch files for tests that need them. cleanup() reads a global because a
+# test function's locals are gone by the time the EXIT trap fires
+declare -- TEMP_DIR=''
+cleanup() {
+  local -i exitcode=${1:-$?}
+  trap - EXIT
+  [[ -z $TEMP_DIR ]] || rm -rf -- "$TEMP_DIR"
+  exit "$exitcode"
+}
+trap 'cleanup $?' EXIT
+
 error() {
   local -- msg
   for msg in "$@"; do
@@ -319,6 +330,26 @@ test_multiple_spaces() {
   assert_equals "$expected" "$ACTUAL" 'Multiple spaces handled correctly'
 }
 
+# Build an NLTK data directory whose english list makes 'quick' a stopword.
+# Called as `make_nltk_decoy || ...`, where set -e is off, so every step
+# is checked
+make_nltk_decoy() {
+  TEMP_DIR=$(mktemp -d) || return
+  mkdir -p -- "$TEMP_DIR"/corpora/stopwords || return
+  printf '%s\n' the quick > "$TEMP_DIR"/corpora/stopwords/english
+}
+
+test_bundled_data_first() {
+  print_header 'Testing bundled data takes precedence over NLTK data'
+
+  make_nltk_decoy \
+    || { fail 'Bundled data first' '  Cannot build the decoy NLTK data'; return 1; }
+
+  # Were the decoy used, 'quick' would be filtered out
+  NLTK_DATA=$TEMP_DIR run_bin 'the quick brown fox' || return 1
+  assert_equals 'quick brown fox' "$ACTUAL" 'Bundled data takes precedence over NLTK_DATA'
+}
+
 test_binary_exists() {
   print_header 'Testing stopwords binary exists'
 
@@ -342,7 +373,8 @@ main() {
                  test_version_flag test_help_flag test_combined_flags \
                  test_case_insensitivity test_possessive_handling \
                  test_special_characters test_invalid_language \
-                 test_multiline_input test_multiple_spaces; do
+                 test_multiline_input test_multiple_spaces \
+                 test_bundled_data_first; do
     "$test_fn" ||:
   done
 

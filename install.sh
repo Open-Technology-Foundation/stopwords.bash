@@ -25,24 +25,6 @@ readonly PREFIX BIN_DIR DOC_DIR DATA_DIR
 # Where earlier versions put the bundled data, whatever PREFIX was
 readonly LEGACY_DATA_DIR=/usr/share/stopwords
 
-# Where the installed stopwords script looks for its data, in its own search
-# order (_stopwords_find_data in stopwords; keep the two in step): the first
-# directory that exists wins. The NLTK locations come first, then DATA_DIR,
-# which the installed script finds beside itself, then the system locations.
-# A relative NLTK_DATA gets ./ so find cannot read it as an option
-declare -a NLTK_SEARCH_PATHS=()
-if [[ -n ${NLTK_DATA:-} ]]; then
-  if [[ $NLTK_DATA == /* ]]; then
-    NLTK_SEARCH_PATHS+=("$NLTK_DATA/corpora/stopwords")
-  else
-    NLTK_SEARCH_PATHS+=("./$NLTK_DATA/corpora/stopwords")
-  fi
-fi
-NLTK_SEARCH_PATHS+=(/usr/share/nltk_data/corpora/stopwords)
-readonly -a NLTK_SEARCH_PATHS
-readonly -a DATA_SEARCH_PATHS=("${NLTK_SEARCH_PATHS[@]}" "$DATA_DIR" \
-  /usr/local/share/stopwords "$LEGACY_DATA_DIR")
-
 # Fewest language files (README excluded) that count as a usable data set
 declare -ri MIN_DATA_FILES=30
 
@@ -126,37 +108,20 @@ find_in_user_path() {
 }
 
 # Count the language files in a stopwords data directory (README excluded).
-# Every caller passes a DATA_SEARCH_PATHS entry, which cannot begin with '-'
+# A relative path (from a relative NLTK_DATA) gets ./ so find cannot read a
+# leading '-' as an option
 count_data_files() {
-  find "$1" -maxdepth 1 -type f ! -name README | wc -l
+  local -- dir=$1
+  [[ $dir == /* ]] || dir=./$dir
+  find "$dir" -maxdepth 1 -type f ! -name README | wc -l
 }
 
-# Print the first of the given directories that exists
-first_dir() {
-  local -- dir
-  for dir in "$@"; do
-    if [[ -d $dir ]]; then
-      echo "$dir"
-      return 0
-    fi
-  done
-  return 1
-}
-
-# Print the data directory the stopwords script will use: the first that exists
-data_dir_in_use() {
-  first_dir "${DATA_SEARCH_PATHS[@]}"
-}
-
-# Print the NLTK stopwords directory the script will use, if it is complete;
-# only then can the bundled data be skipped
-detect_nltk_stopwords() {
-  local -- path
-  local -i count
-  path=$(first_dir "${NLTK_SEARCH_PATHS[@]}") || return 1
-  count=$(count_data_files "$path" 2>/dev/null) || return 1
-  ((count >= MIN_DATA_FILES)) || return 1
-  echo "$path"
+# Print the data directory the given stopwords script uses, by asking the
+# script itself, so check cannot disagree with it about the search order.
+# Sourcing only defines its functions; the script stops at its source fence
+script_data_dir() {
+  # shellcheck disable=SC2016  # $1 is for the child shell to expand
+  bash -c 'source -- "$1" && _stopwords_find_data' _ "$1" 2>/dev/null
 }
 
 usage() {
@@ -173,7 +138,8 @@ Commands:
 Environment Variables:
   PREFIX      Installation prefix, an absolute path (default: /usr/local)
               For user install: PREFIX=\$HOME/.local
-  NLTK_DATA   If set, the script will check this location first for stopwords
+  NLTK_DATA   Optional NLTK data directory, used only when no bundled
+              stopwords data is found
 
 Examples:
   # System-wide installation (requires sudo)
@@ -189,8 +155,8 @@ Examples:
   sudo ./install.sh uninstall
 
 Note:
-  - If Python NLTK with stopwords is installed, data installation will be skipped
-  - The script automatically detects and uses existing NLTK installations
+  - The bundled stopwords data is always installed, and the script uses it
+    first; NLTK data is optional
   - uninstall asks before removing the data directory and reads the answer
     from stdin; for unattended runs, pipe it in (echo y | ./install.sh
     uninstall). No answer keeps the data
@@ -252,16 +218,18 @@ cmd_check() {
     success "Script in PATH: $found_path"
   else
     warn 'Script not found in PATH'
-    if [[ -x $BIN_DIR/$PROJECT_NAME ]]; then
+    if [[ -x $installed ]]; then
       msg "    Script exists but $BIN_DIR not in PATH"
     fi
   fi
 
-  # The data directory the stopwords script will actually use
+  # The data directory the installed script uses, as the script reports it
   local -- data_dir
   local -i file_count=0
-  if ! data_dir=$(data_dir_in_use); then
-    error "Stopwords data not found; searched: ${DATA_SEARCH_PATHS[*]@Q}"
+  if [[ ! -x $installed ]]; then
+    info 'Data check skipped: no installed script to ask'
+  elif ! data_dir=$(script_data_dir "$installed"); then
+    error "Stopwords data not found by ${installed@Q}"
     errors+=1
   elif ! file_count=$(count_data_files "$data_dir"); then
     error "Cannot read data directory: ${data_dir@Q}"
@@ -271,11 +239,6 @@ cmd_check() {
   else
     error "Data directory incomplete: ${data_dir@Q} (expected $MIN_DATA_FILES+ files, found $file_count)"
     errors+=1
-  fi
-
-  # An NLTK_DATA that points nowhere is skipped by the script; say so
-  if [[ -n ${NLTK_DATA:-} && ! -d ${NLTK_SEARCH_PATHS[0]} ]]; then
-    warn "NLTK_DATA is set, but ${NLTK_SEARCH_PATHS[0]@Q} does not exist (ignored)"
   fi
 
   if [[ -n $found_path ]]; then
@@ -311,44 +274,6 @@ cmd_install() {
   msg ''
 
   verify_sources || return
-
-  local -- existing_nltk
-  if existing_nltk=$(detect_nltk_stopwords); then
-    info "Found existing NLTK stopwords: $existing_nltk"
-    success 'Skipping data installation - will use existing NLTK data'
-    msg ''
-
-    info 'Installing script only...'
-
-    if [[ ! -d $BIN_DIR ]]; then
-      run_install "${BIN_DIR%/*}" mkdir -p -- "$BIN_DIR" || return 1
-    fi
-
-    run_install "$BIN_DIR" install -m 755 -- "$SOURCE_SCRIPT" "$BIN_DIR/$PROJECT_NAME" || return 1
-    success "Script installed to $BIN_DIR/$PROJECT_NAME"
-
-    if [[ -f $SOURCE_README ]]; then
-      if [[ ! -d $DOC_DIR ]]; then
-        run_install "${DOC_DIR%/*}" mkdir -p -- "$DOC_DIR" || return 1
-      fi
-      run_install "$DOC_DIR" cp -- "$SOURCE_README" "$DOC_DIR/" || return 1
-      if [[ -f $SOURCE_LICENSE ]]; then
-        run_install "$DOC_DIR" cp -- "$SOURCE_LICENSE" "$DOC_DIR/" || return 1
-      fi
-      success "Documentation installed to $DOC_DIR"
-    fi
-
-    msg ''
-    success "Installation complete (using existing NLTK data at $existing_nltk)"
-    msg ''
-
-    info 'Verifying installation...'
-    cmd_check
-    return $?
-  fi
-
-  info 'NLTK stopwords not found - installing bundled data'
-  msg ''
 
   info 'Creating installation directories...'
 

@@ -28,28 +28,34 @@ _stopwords_first_dir() {
   return 1
 }
 
-# Print the stopwords data directory to use. Search order: NLTK data, then
-# the bundled data next to this file -- PREFIX/share/stopwords for an install
-# under PREFIX, stopwords_data/ for a checkout -- then the system locations.
-# install.sh (DATA_SEARCH_PATHS) mirrors this order; keep the two in step
+# Print the stopwords data directory to use. The bundled data comes first:
+# beside this file (PREFIX/share/stopwords for an install under PREFIX,
+# stopwords_data/ for a checkout), then the system locations. NLTK data is
+# optional, used only when no bundled data is found. install.sh check asks
+# this function, so the two cannot disagree
 _stopwords_find_data() {
-  local -a nltk_paths=()
-  [[ -z ${NLTK_DATA:-} ]] || nltk_paths+=("$NLTK_DATA/corpora/stopwords")
-  nltk_paths+=(/usr/share/nltk_data/corpora/stopwords)
-  _stopwords_first_dir "${nltk_paths[@]}" && return 0
-
-  # Resolved only once NLTK data is ruled out, so the common case forks
-  # nothing. An exported copy in a child shell reports its source as
-  # 'environment' and has no file to resolve; it falls through
-  local -a bundled_paths=()
-  local -- src=${BASH_SOURCE[0]:-} script_dir
-  if [[ $src != environment && -f $src ]] \
-      && script_dir=$(realpath -e -- "$src" 2>/dev/null); then
-    script_dir=${script_dir%/*}
-    bundled_paths+=("${script_dir%/*}"/share/stopwords "$script_dir"/stopwords_data)
+  local -a paths=()
+  # Only a symlinked script needs resolving, so a link elsewhere still finds
+  # the data; any other path works as given (the kernel resolves .. and
+  # directory links), which spares a fork on every call. An exported copy in
+  # a child shell reports its source as 'environment' and has no file to
+  # resolve; it starts at the system locations
+  local -- src=${BASH_SOURCE[0]:-} script_dir=''
+  if [[ $src != environment && -f $src ]]; then
+    if [[ -L $src ]]; then
+      script_dir=$(realpath -e -- "$src" 2>/dev/null) && script_dir=${script_dir%/*}
+    elif [[ $src == */* ]]; then
+      script_dir=${src%/*}
+    else
+      script_dir=.
+    fi
   fi
-  bundled_paths+=(/usr/local/share/stopwords /usr/share/stopwords)
-  _stopwords_first_dir "${bundled_paths[@]}"
+  [[ -z $script_dir ]] \
+    || paths+=("$script_dir"/../share/stopwords "$script_dir"/stopwords_data)
+  paths+=(/usr/local/share/stopwords /usr/share/stopwords)
+  [[ -z ${NLTK_DATA:-} ]] || paths+=("$NLTK_DATA/corpora/stopwords")
+  paths+=(/usr/share/nltk_data/corpora/stopwords)
+  _stopwords_first_dir "${paths[@]}"
 }
 
 # _stopwords_usage SCRIPT_NAME VERSION DATADIR
@@ -118,10 +124,10 @@ stopwords() {
 
   # Exit 3: a missing data directory is a missing file (BCS0602)
   datadir=$(_stopwords_find_data) || {
-    _stopwords_error 'Stopwords data not found' '' 'Install options:' \
-      '  1. Install this package: sudo ./install.sh install' \
-      '  2. Install Python NLTK: pip install nltk && python -m nltk.downloader stopwords' \
-      '  3. Set NLTK_DATA: export NLTK_DATA=/path/to/nltk_data'
+    _stopwords_error 'Stopwords data not found' '' 'Options:' \
+      '  1. Install this package, which includes the data: sudo ./install.sh install' \
+      '  2. Or point NLTK_DATA at existing NLTK data: export NLTK_DATA=~/nltk_data' \
+      '     (python -m nltk.downloader stopwords puts it in ~/nltk_data)'
     return 3
   }
 
