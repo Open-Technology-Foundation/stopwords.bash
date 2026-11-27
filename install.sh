@@ -515,7 +515,7 @@ main() {
     *)
       error "Unknown command: $command"
       msg ""
-      usage
+      >&2 usage
       return 1
       ;;
   esac
