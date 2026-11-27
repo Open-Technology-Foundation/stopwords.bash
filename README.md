@@ -18,39 +18,33 @@ A fast, multilingual text processing utility that filters stopwords from input t
 
 ### Quick Install
 
+One line, system-wide:
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Open-Technology-Foundation/stopwords.bash/main/install.sh | sudo bash
+git clone --depth 1 https://github.com/Open-Technology-Foundation/stopwords.bash && sudo stopwords.bash/install.sh
 ```
 
-### Standard Install
-
-**System-wide** (recommended):
+Or for your user only, without sudo:
 ```bash
-git clone https://github.com/Open-Technology-Foundation/stopwords.bash
-cd stopwords.bash
-sudo ./install.sh install
-```
-
-**User-local** (no sudo):
-```bash
-PREFIX=$HOME/.local ./install.sh install
+git clone --depth 1 https://github.com/Open-Technology-Foundation/stopwords.bash && PREFIX=$HOME/.local stopwords.bash/install.sh
 ```
 
 This installs the script to `$PREFIX/bin/stopwords` and stopwords data to `$PREFIX/share/stopwords/` (32 languages, ~170KB). NLTK is not needed: the bundled data is always installed, and the script uses it first.
 
-You can also run `./stopwords` straight from a checkout without installing; it finds the bundled `stopwords_data/` beside itself.
+Or skip installing altogether: run `stopwords.bash/stopwords` straight from the clone; it finds the bundled `stopwords_data/` beside itself.
 
-### Verify & Uninstall
+### Upgrade, Verify & Uninstall
+
+Keep the `stopwords.bash` directory; these commands run from the directory that contains it. For a user install, put `PREFIX=$HOME/.local` in front of each instead of `sudo`.
 
 ```bash
+# Upgrade
+git -C stopwords.bash pull && sudo stopwords.bash/install.sh
+
 # Verify installation
-./install.sh check
+stopwords.bash/install.sh check
 
-# Uninstall (system)
-sudo ./install.sh uninstall
-
-# Uninstall (user)
-PREFIX=$HOME/.local ./install.sh uninstall
+# Uninstall
+sudo stopwords.bash/install.sh uninstall
 ```
 
 ## Usage
