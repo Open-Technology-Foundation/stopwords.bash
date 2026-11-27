@@ -52,6 +52,65 @@ _stopwords_find_data() {
   _stopwords_first_dir "${bundled_paths[@]}"
 }
 
+# _stopwords_usage SCRIPT_NAME VERSION DATADIR
+_stopwords_usage() {
+  local -- script_name=$1 version=$2 datadir=$3
+  local -- f languages=''
+  for f in "$datadir"/*; do
+    [[ -f $f && ${f##*/} != README ]] || continue
+    languages+="${languages:+, }${f##*/}"
+  done
+
+  cat <<HELP
+$script_name $version - Remove stopwords from text
+
+Filters stopwords from input text based on the selected language.
+
+Performance Note:
+  This Bash implementation is optimal for processing text < 2,000 words.
+  For larger documents or performance-critical applications, consider the
+  Python implementation: https://github.com/Open-Technology-Foundation/stopwords
+
+Usage: $script_name [OPTIONS] [TEXT]
+
+Arguments:
+  TEXT                   The input text. If not provided, read from stdin.
+
+Options:
+  -l|--language LANG     The language of the stopwords (default: english)
+  -p|--keep-punctuation  Keep punctuation marks (default: remove punctuation)
+  -w|--list-words        Output the filtered words as a list (one per line)
+  -c|--count             Output word frequency counts (sorted by frequency)
+  -V|--version           Show version information
+  -h|--help              Show this help message
+
+Available languages:
+  $languages
+
+Examples:
+  # Filter stopwords from text
+  $script_name 'the quick brown fox jumps over the lazy dog'
+
+  # Read from stdin
+  echo 'the quick brown fox' | $script_name
+
+  # Use Spanish stopwords
+  $script_name -l spanish 'el rápido zorro marrón'
+
+  # Use Indonesian stopwords
+  $script_name -l indonesian 'Pohon mangga tumbuh di halaman rumah.'
+
+  # Keep punctuation
+  $script_name -p 'Hello, world!'
+
+  # Output as list
+  $script_name -w 'How vexingly quick daft zebras jump!'
+
+  # Word frequency count from file
+  $script_name -c < README.md
+HELP
+}
+
 stopwords() {
   local -- version='1.0.1'
   local -- script_name=${FUNCNAME[0]}
@@ -89,13 +148,7 @@ stopwords() {
       -V|--version)
         echo "$script_name $version"; return 0 ;;
       -h|--help)
-        if declare -F usage >/dev/null; then
-          usage "$script_name" "$version" "$datadir"
-        else
-          _stopwords_error 'No help in sourced script'
-        fi
-        return 0
-        ;;
+        _stopwords_usage "$script_name" "$version" "$datadir"; return 0 ;;
       -[lpwcVh]?*)
         # Split one bundled flag off (-pw -> -p -w) and re-examine
         set -- "${1:0:2}" "-${1:2}" "${@:2}"; continue ;;
@@ -189,8 +242,10 @@ stopwords() {
 
   return 0
 }
+
 # Exported together: the function is useless in a child shell without its helpers
-declare -fx stopwords _stopwords_error _stopwords_first_dir _stopwords_find_data
+declare -fx stopwords _stopwords_error _stopwords_first_dir _stopwords_find_data \
+  _stopwords_usage
 
 [[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
 
@@ -198,65 +253,6 @@ declare -fx stopwords _stopwords_error _stopwords_first_dir _stopwords_find_data
 set -euo pipefail
 shopt -s inherit_errexit shift_verbose extglob nullglob
 declare -rx PATH=/usr/local/bin:/usr/bin:/bin
-
-# usage SCRIPT_NAME VERSION DATADIR
-usage() {
-  local -- script_name=$1 version=$2 datadir=$3
-  local -- f languages=''
-  for f in "$datadir"/*; do
-    [[ -f $f && ${f##*/} != README ]] || continue
-    languages+="${languages:+, }${f##*/}"
-  done
-
-  cat <<HELP
-$script_name $version - Remove stopwords from text
-
-Filters stopwords from input text based on the selected language.
-
-Performance Note:
-  This Bash implementation is optimal for processing text < 2,000 words.
-  For larger documents or performance-critical applications, consider the
-  Python implementation: https://github.com/Open-Technology-Foundation/stopwords
-
-Usage: $script_name [OPTIONS] [TEXT]
-
-Arguments:
-  TEXT                   The input text. If not provided, read from stdin.
-
-Options:
-  -l|--language LANG     The language of the stopwords (default: english)
-  -p|--keep-punctuation  Keep punctuation marks (default: remove punctuation)
-  -w|--list-words        Output the filtered words as a list (one per line)
-  -c|--count             Output word frequency counts (sorted by frequency)
-  -V|--version           Show version information
-  -h|--help              Show this help message
-
-Available languages:
-  $languages
-
-Examples:
-  # Filter stopwords from text
-  $script_name 'the quick brown fox jumps over the lazy dog'
-
-  # Read from stdin
-  echo 'the quick brown fox' | $script_name
-
-  # Use Spanish stopwords
-  $script_name -l spanish 'el rápido zorro marrón'
-
-  # Use Indonesian stopwords
-  $script_name -l indonesian 'Pohon mangga tumbuh di halaman rumah.'
-
-  # Keep punctuation
-  $script_name -p 'Hello, world!'
-
-  # Output as list
-  $script_name -w 'How vexingly quick daft zebras jump!'
-
-  # Word frequency count from file
-  $script_name -c < README.md
-HELP
-}
 
 stopwords "$@"
 #fin
