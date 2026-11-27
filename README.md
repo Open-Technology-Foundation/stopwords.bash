@@ -1,12 +1,12 @@
 # Stopwords Filter
 
-A fast, multilingual text processing utility that filters stopwords from input text. Supports 33 languages with efficient O(1) lookup using Bash associative arrays.
+A fast, multilingual text processing utility that filters stopwords from input text. Supports 32 languages with efficient O(1) lookup using Bash associative arrays.
 
 > **Note:** For documents > 2,000 words, consider the **[Python implementation](https://github.com/Open-Technology-Foundation/stopwords)** which offers superior performance on larger datasets. Both use the same NLTK stopwords data.
 
 ## Features
 
-- **Multilingual Support**: Filter stopwords in 33 different languages
+- **Multilingual Support**: Filter stopwords in 32 different languages
 - **Multiple Output Formats**: Single-line, list, or word frequency counts
 - **Flexible Input**: Accept text via command-line arguments or stdin
 - **Punctuation Control**: Optionally preserve or remove punctuation marks
@@ -36,7 +36,7 @@ sudo ./install.sh install
 PREFIX=$HOME/.local ./install.sh install
 ```
 
-This installs the script to `$PREFIX/bin/stopwords` and stopwords data to `/usr/share/stopwords/` (33 languages, ~170KB). If Python NLTK stopwords are already installed, data installation is automatically skipped.
+This installs the script to `$PREFIX/bin/stopwords` and stopwords data to `/usr/share/stopwords/` (32 languages, ~170KB). If Python NLTK stopwords are already installed, data installation is automatically skipped.
 
 ### Verify & Uninstall
 

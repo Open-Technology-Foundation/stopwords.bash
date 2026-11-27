@@ -1,8 +1,36 @@
 #!/bin/bash
 # stopwords - Multilingual stopwords filter for text processing
-# Filters stopwords from input text in 33 languages using Bash associative arrays
+# Filters stopwords from input text in 32 languages using Bash associative arrays
 # Optimal for processing text < 2,000 words; for larger documents see:
 # https://github.com/Open-Technology-Foundation/stopwords (Python implementation)
+
+# Helpers live at top level under a private prefix: a function defined inside
+# stopwords() would become global on each call and, when this file is
+# sourced, replace a caller's own function of the same name (e.g. error)
+
+# Error message to stderr
+_stopwords_error() {
+  local -- msg
+  for msg in "$@"; do
+    >&2 printf 'stopwords: %s\n' "$msg"
+  done
+}
+
+# Print the first stopwords data directory that exists, in search order
+_stopwords_find_data() {
+  local -a search_paths=()
+  [[ -z ${NLTK_DATA:-} ]] || search_paths+=("$NLTK_DATA/corpora/stopwords")
+  search_paths+=(/usr/share/nltk_data/corpora/stopwords /usr/share/stopwords)
+
+  local -- datadir
+  for datadir in "${search_paths[@]}"; do
+    if [[ -d $datadir ]]; then
+      echo "$datadir"
+      return 0
+    fi
+  done
+  return 1
+}
 
 stopwords() {
   # Script metadata
@@ -10,40 +38,11 @@ stopwords() {
   local -- SCRIPT_NAME=${FUNCNAME[0]}
   local -- DATADIR
 
-  # Error message to stderr; defined first because the data lookup below reports through it
-  error() {
-    local -- msg
-    for msg in "$@"; do
-      >&2 printf '%s: %s\n' "$SCRIPT_NAME" "$msg"
-    done
-  }
-
-  # Find stopwords data using fallback chain
-  find_stopwords_data() {
-    local -a search_paths=(
-      "${NLTK_DATA:-}/corpora/stopwords"
-      "/usr/share/nltk_data/corpora/stopwords"
-      "/usr/share/stopwords"
-    )
-
-    local -- datadir
-    for datadir in "${search_paths[@]}"; do
-      [[ -z "$datadir" ]] && continue
-      if [[ -d "$datadir" ]]; then
-        echo "$datadir"
-        return 0
-      fi
-    done
-    return 1
-  }
-
-  DATADIR=$(find_stopwords_data) || {
-    error "Stopwords data not found"
-    error ""
-    error "Install options:"
-    error "  1. Install this package: sudo ./install.sh install"
-    error "  2. Install Python NLTK: pip install nltk && python -m nltk.downloader stopwords"
-    error "  3. Set NLTK_DATA: export NLTK_DATA=/path/to/nltk_data"
+  DATADIR=$(_stopwords_find_data) || {
+    _stopwords_error 'Stopwords data not found' '' 'Install options:' \
+      '  1. Install this package: sudo ./install.sh install' \
+      '  2. Install Python NLTK: pip install nltk && python -m nltk.downloader stopwords' \
+      '  3. Set NLTK_DATA: export NLTK_DATA=/path/to/nltk_data'
     return 1
   }
 
@@ -59,7 +58,7 @@ stopwords() {
   while (($#)); do
     case $1 in
       -l|--language)
-        [[ -n ${2:-} ]] || { error "Missing argument for option ${1@Q}"; return 2; }
+        [[ -n ${2:-} ]] || { _stopwords_error "Missing argument for option ${1@Q}"; return 2; }
         LANGUAGE=$2
         shift
         ;;
@@ -75,7 +74,7 @@ stopwords() {
         if declare -F usage >/dev/null; then
           usage
         else
-          error 'No help in sourced script'
+          _stopwords_error 'No help in sourced script'
         fi
         return 0
         ;;
@@ -83,7 +82,7 @@ stopwords() {
         # Split one bundled flag off (-pw -> -p -w) and re-examine
         set -- "${1:0:2}" "-${1:2}" "${@:2}"; continue ;;
       -*)
-        error "Invalid option ${1@Q}"; return 22 ;;
+        _stopwords_error "Invalid option ${1@Q}"; return 22 ;;
       *)
         INPUT_TEXT+="$1 " ;;
     esac
@@ -93,10 +92,10 @@ stopwords() {
   # Validate language: a bare name only, so '-l ../../etc/passwd' cannot leave DATADIR
   local -- stopwords_file="$DATADIR"/"$LANGUAGE"
   if [[ ! $LANGUAGE =~ ^[a-z_]+$ || ! -f $stopwords_file ]]; then
-    error "Language ${LANGUAGE@Q} not supported." "Falling back to 'english'"
+    _stopwords_error "Language ${LANGUAGE@Q} not supported." "Falling back to 'english'"
     LANGUAGE=english
     stopwords_file="$DATADIR"/"$LANGUAGE"
-    [[ -f "$stopwords_file" ]] || { error "Stopwords $DATADIR/$LANGUAGE not found!"; return 1; }
+    [[ -f "$stopwords_file" ]] || { _stopwords_error "Stopwords $DATADIR/$LANGUAGE not found!"; return 1; }
   fi
 
   # Load stopwords into associative array
@@ -150,7 +149,7 @@ stopwords() {
 
     # Replace punctuation and special characters with spaces (optimized single tr call)
     lower_text=$(tr '[:punct:]\n\t' ' ' <<< "$lower_text") \
-      || { error 'Failed to strip punctuation'; return 1; }
+      || { _stopwords_error 'Failed to strip punctuation'; return 1; }
 
     # Collapse multiple spaces
     while [[ $lower_text == *'  '* ]]; do
@@ -199,7 +198,8 @@ stopwords() {
 
   return 0
 }
-declare -fx stopwords
+# Exported together: the function is useless in a child shell without its helpers
+declare -fx stopwords _stopwords_error _stopwords_find_data
 
 [[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
 

@@ -312,7 +312,7 @@ cmd_install() {
   success "Script installed"
 
   # Install data files
-  info "Installing stopwords data (33 languages, ~170KB)..."
+  info "Installing stopwords data (32 languages, ~170KB)..."
   local -- file
   local -i count=0
   for file in "$SOURCE_DATA"/*; do
