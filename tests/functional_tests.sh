@@ -241,7 +241,7 @@ test_version_flag() {
 
   run_bin -V || return 1
 
-  assert_contains "$ACTUAL" '1.1.0' 'Version output contains version number'
+  assert_contains "$ACTUAL" '1.2.0' 'Version output contains version number'
 }
 
 test_help_flag() {
