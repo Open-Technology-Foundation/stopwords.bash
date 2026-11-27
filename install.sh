@@ -22,7 +22,26 @@ readonly SCRIPT_DIR
 declare -- PREFIX="${PREFIX:-/usr/local}"
 declare -- BIN_DIR="$PREFIX/bin"
 declare -- DOC_DIR="$PREFIX/share/doc/$PROJECT_NAME"
-declare -- DATA_DIR="/usr/share/stopwords"
+readonly DATA_DIR=/usr/share/stopwords
+
+# Where the stopwords script looks for its data, in its own search order: the
+# first directory that exists wins. The NLTK locations come first; DATA_DIR,
+# where this installer puts the bundled data, is the last resort. A relative
+# NLTK_DATA gets ./ so find cannot read it as an option
+declare -a NLTK_SEARCH_PATHS=()
+if [[ -n ${NLTK_DATA:-} ]]; then
+  if [[ $NLTK_DATA == /* ]]; then
+    NLTK_SEARCH_PATHS+=("$NLTK_DATA/corpora/stopwords")
+  else
+    NLTK_SEARCH_PATHS+=("./$NLTK_DATA/corpora/stopwords")
+  fi
+fi
+NLTK_SEARCH_PATHS+=(/usr/share/nltk_data/corpora/stopwords)
+readonly -a NLTK_SEARCH_PATHS
+readonly -a DATA_SEARCH_PATHS=("${NLTK_SEARCH_PATHS[@]}" "$DATA_DIR")
+
+# Fewest language files (README excluded) that count as a usable data set
+declare -ri MIN_DATA_FILES=30
 
 # Source files
 readonly SOURCE_SCRIPT="$SCRIPT_DIR/stopwords"
@@ -117,30 +136,34 @@ find_in_user_path() {
   return 1
 }
 
-# Detect if NLTK stopwords already installed
-detect_nltk_stopwords() {
-  local -a nltk_paths=(
-    "${NLTK_DATA:-}/corpora/stopwords"
-    "$HOME/nltk_data/corpora/stopwords"
-    "/usr/share/nltk_data/corpora/stopwords"
-    "/usr/local/share/nltk_data/corpora/stopwords"
-  )
+# Count the language files in a stopwords data directory (README excluded).
+# Every caller passes a DATA_SEARCH_PATHS entry, which cannot begin with '-'
+count_data_files() {
+  find "$1" -maxdepth 1 -type f ! -name README | wc -l
+}
 
+# Print the data directory the stopwords script will use: the first that exists
+data_dir_in_use() {
   local -- path
-  local -i count
-  for path in "${nltk_paths[@]}"; do
-    [[ -z "$path" ]] && continue
-    # find takes no --; a relative NLTK_DATA must not be read as an option
-    [[ $path == /* ]] || path=./$path
-    if [[ -d "$path" ]]; then
-      count=$(find "$path" -type f ! -name README 2>/dev/null | wc -l) || continue
-      if ((count >= 30)); then
-        echo "$path"
-        return 0
-      fi
+  for path in "${DATA_SEARCH_PATHS[@]}"; do
+    if [[ -d $path ]]; then
+      echo "$path"
+      return 0
     fi
   done
   return 1
+}
+
+# Print the NLTK stopwords directory the script will use, if it is complete;
+# only then can the bundled data be skipped
+detect_nltk_stopwords() {
+  local -- path
+  local -i count
+  path=$(data_dir_in_use) || return 1
+  [[ $path != "$DATA_DIR" ]] || return 1
+  count=$(count_data_files "$path" 2>/dev/null) || return 1
+  ((count >= MIN_DATA_FILES)) || return 1
+  echo "$path"
 }
 
 # Show usage
@@ -156,7 +179,7 @@ Commands:
   check       Verify installation status
 
 Environment Variables:
-  PREFIX      Installation prefix (default: /usr/local)
+  PREFIX      Installation prefix, an absolute path (default: /usr/local)
               For user install: PREFIX=\$HOME/.local
   NLTK_DATA   If set, the script will check this location first for stopwords
 
@@ -321,21 +344,7 @@ cmd_install() {
     msg ""
   fi
 
-  # Check NLTK_DATA environment
-  if [[ "$DATA_DIR" != "/usr/share/stopwords" ]] || [[ -v NLTK_DATA ]]; then
-    info "NLTK_DATA configuration:"
-    if [[ -v NLTK_DATA ]]; then
-      msg "  Current: \$NLTK_DATA=$NLTK_DATA"
-    fi
-    msg "  Installed to: $DATA_DIR"
-    if [[ ! -v NLTK_DATA ]] && [[ "$DATA_DIR" != "/usr/share/stopwords" ]]; then
-      warning "You may need to set NLTK_DATA environment variable:"
-      msg "    export NLTK_DATA=$DATA_DIR"
-    fi
-    msg ""
-  fi
-
-  # Quick verification
+  # Quick verification (it also reports which data directory is in use)
   info "Verifying installation..."
   if cmd_check; then
     success "All checks passed!"
@@ -429,37 +438,25 @@ cmd_check() {
     fi
   fi
 
-  # Check data directory
-  if [[ -d "$DATA_DIR" ]]; then
-    local -i file_count=0
-    if ! file_count=$(find "$DATA_DIR" -type f ! -name README | wc -l); then
-      error "Cannot read data directory: $DATA_DIR"
-      ((errors+=1))
-    elif ((file_count >= 33)); then
-      success "Data directory found: $DATA_DIR ($file_count files)"
-    else
-      error "Data directory incomplete: $DATA_DIR (expected 33+ files, found $file_count)"
-      ((errors+=1))
-    fi
+  # Check the data directory the stopwords script will actually use
+  local -- data_dir
+  local -i file_count=0
+  if ! data_dir=$(data_dir_in_use); then
+    error "Stopwords data not found; searched: ${DATA_SEARCH_PATHS[*]}"
+    ((errors+=1))
+  elif ! file_count=$(count_data_files "$data_dir"); then
+    error "Cannot read data directory: $data_dir"
+    ((errors+=1))
+  elif ((file_count >= MIN_DATA_FILES)); then
+    success "Stopwords data in use: $data_dir ($file_count files)"
   else
-    error "Data directory not found: $DATA_DIR"
+    error "Data directory incomplete: $data_dir (expected $MIN_DATA_FILES+ files, found $file_count)"
     ((errors+=1))
   fi
 
-  # Check NLTK_DATA environment
-  if [[ -v NLTK_DATA ]]; then
-    if [[ "$NLTK_DATA" == "$DATA_DIR" ]]; then
-      success "NLTK_DATA correctly set: $NLTK_DATA"
-    else
-      warning "NLTK_DATA mismatch: \$NLTK_DATA=$NLTK_DATA but data at $DATA_DIR"
-    fi
-  else
-    if [[ "$DATA_DIR" == "/usr/share/stopwords" ]]; then
-      info "NLTK_DATA not set (using default: /usr/share/stopwords)"
-    else
-      warning "NLTK_DATA not set (data installed to: $DATA_DIR)"
-      msg "    Consider: export NLTK_DATA=$DATA_DIR"
-    fi
+  # An NLTK_DATA that points nowhere is skipped by the script; say so
+  if [[ -n ${NLTK_DATA:-} && ! -d ${NLTK_SEARCH_PATHS[0]} ]]; then
+    warning "NLTK_DATA is set, but ${NLTK_SEARCH_PATHS[0]} does not exist (ignored)"
   fi
 
   # Test functionality of the copy the caller will run
