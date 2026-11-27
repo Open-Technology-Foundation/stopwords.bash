@@ -36,7 +36,9 @@ sudo ./install.sh install
 PREFIX=$HOME/.local ./install.sh install
 ```
 
-This installs the script to `$PREFIX/bin/stopwords` and stopwords data to `/usr/share/stopwords/` (32 languages, ~170KB). If Python NLTK stopwords are already installed, data installation is automatically skipped.
+This installs the script to `$PREFIX/bin/stopwords` and stopwords data to `$PREFIX/share/stopwords/` (32 languages, ~170KB). If Python NLTK stopwords are already installed, data installation is automatically skipped.
+
+You can also run `./stopwords` straight from a checkout without installing; it finds the bundled `stopwords_data/` beside itself.
 
 ### Verify & Uninstall
 
@@ -156,10 +158,15 @@ done
 
 **Stopwords data not found?**
 
-The script searches these locations in order:
+The script uses the first of these locations that exists:
 1. `$NLTK_DATA/corpora/stopwords/` (custom NLTK path)
 2. `/usr/share/nltk_data/corpora/stopwords/` (system NLTK)
-3. `/usr/share/stopwords/` (bundled fallback)
+3. `<prefix>/share/stopwords/`, where the script is installed as `<prefix>/bin/stopwords` (bundled data, as installed)
+4. `stopwords_data/` beside the script (a checkout)
+5. `/usr/local/share/stopwords/`
+6. `/usr/share/stopwords/` (installs before this layout)
+
+Symlinks to the script are resolved first, so a link in another directory still finds the data.
 
 Solutions:
 ```bash

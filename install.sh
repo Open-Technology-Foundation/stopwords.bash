@@ -22,12 +22,16 @@ readonly SCRIPT_DIR
 declare -- PREFIX="${PREFIX:-/usr/local}"
 declare -- BIN_DIR="$PREFIX/bin"
 declare -- DOC_DIR="$PREFIX/share/doc/$PROJECT_NAME"
-readonly DATA_DIR=/usr/share/stopwords
+declare -- DATA_DIR="$PREFIX/share/$PROJECT_NAME"
+readonly PREFIX BIN_DIR DOC_DIR DATA_DIR
+# Where earlier versions put the bundled data, whatever PREFIX was
+readonly LEGACY_DATA_DIR=/usr/share/stopwords
 
-# Where the stopwords script looks for its data, in its own search order: the
-# first directory that exists wins. The NLTK locations come first; DATA_DIR,
-# where this installer puts the bundled data, is the last resort. A relative
-# NLTK_DATA gets ./ so find cannot read it as an option
+# Where the installed stopwords script looks for its data, in its own search
+# order (_stopwords_find_data in stopwords; keep the two in step): the first
+# directory that exists wins. The NLTK locations come first, then DATA_DIR,
+# which the installed script finds beside itself, then the system locations.
+# A relative NLTK_DATA gets ./ so find cannot read it as an option
 declare -a NLTK_SEARCH_PATHS=()
 if [[ -n ${NLTK_DATA:-} ]]; then
   if [[ $NLTK_DATA == /* ]]; then
@@ -38,7 +42,8 @@ if [[ -n ${NLTK_DATA:-} ]]; then
 fi
 NLTK_SEARCH_PATHS+=(/usr/share/nltk_data/corpora/stopwords)
 readonly -a NLTK_SEARCH_PATHS
-readonly -a DATA_SEARCH_PATHS=("${NLTK_SEARCH_PATHS[@]}" "$DATA_DIR")
+readonly -a DATA_SEARCH_PATHS=("${NLTK_SEARCH_PATHS[@]}" "$DATA_DIR" \
+  /usr/local/share/stopwords "$LEGACY_DATA_DIR")
 
 # Fewest language files (README excluded) that count as a usable data set
 declare -ri MIN_DATA_FILES=30
@@ -92,20 +97,21 @@ error() {
   fi
 }
 
-# Check if we need sudo
-needs_sudo() {
-  local -- test_dir=$1
-  [[ -w "$test_dir" ]] && return 1
-  return 0
-}
-
-# Execute command with sudo if needed; report a failure with the command line
+# Execute command with sudo if target_dir is not writable; report a failure
+# with the command line
 run_install() {
   local -- target_dir=$1
   shift
   local -i rc=0
 
-  if needs_sudo "$target_dir" 2>/dev/null || ! [[ -w "$target_dir" ]]; then
+  # A directory not yet created is writable when its nearest existing
+  # ancestor is, so a user-local PREFIX needs no sudo for new directories
+  while [[ ! -e $target_dir ]]; do
+    target_dir=${target_dir%/*}
+    target_dir=${target_dir:-/}
+  done
+
+  if [[ ! -w $target_dir ]]; then
     if ((EUID)); then
       info "Requesting sudo privileges for installation to $target_dir"
       sudo -- "$@" || rc=$?
@@ -144,10 +150,15 @@ count_data_files() {
 
 # Print the data directory the stopwords script will use: the first that exists
 data_dir_in_use() {
-  local -- path
-  for path in "${DATA_SEARCH_PATHS[@]}"; do
-    if [[ -d $path ]]; then
-      echo "$path"
+  first_dir "${DATA_SEARCH_PATHS[@]}"
+}
+
+# Print the first of the given directories that exists
+first_dir() {
+  local -- dir
+  for dir in "$@"; do
+    if [[ -d $dir ]]; then
+      echo "$dir"
       return 0
     fi
   done
@@ -159,8 +170,7 @@ data_dir_in_use() {
 detect_nltk_stopwords() {
   local -- path
   local -i count
-  path=$(data_dir_in_use) || return 1
-  [[ $path != "$DATA_DIR" ]] || return 1
+  path=$(first_dir "${NLTK_SEARCH_PATHS[@]}") || return 1
   count=$(count_data_files "$path" 2>/dev/null) || return 1
   ((count >= MIN_DATA_FILES)) || return 1
   echo "$path"
@@ -400,6 +410,13 @@ cmd_uninstall() {
     fi
   else
     info "Data directory not found (already removed)"
+  fi
+
+  # Earlier versions installed the data here regardless of PREFIX; point it
+  # out rather than delete a system directory this run did not create
+  if [[ $LEGACY_DATA_DIR != "$DATA_DIR" && -d $LEGACY_DATA_DIR ]]; then
+    info "Data from an earlier install remains at $LEGACY_DATA_DIR"
+    msg "    Remove it with: sudo rm -rf -- $LEGACY_DATA_DIR"
   fi
 
   msg ""
