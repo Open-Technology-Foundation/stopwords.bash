@@ -150,8 +150,9 @@ done
 ## Exit Codes
 
 - `0`: Success
-- `1`: Data directory or stopwords file not found
+- `1`: Internal failure (punctuation stripping)
 - `2`: Missing argument for option
+- `3`: Data directory or stopwords file not found
 - `22`: Invalid option
 
 ## Troubleshooting
