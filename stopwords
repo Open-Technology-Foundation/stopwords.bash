@@ -131,7 +131,9 @@ stopwords() {
   local -i count_words=0
   local -- input_text=''
 
-  #bcscheck disable=BCS0806  # -p means --keep-punctuation here; it is this tool's published flag, and renaming it would break callers
+  # -p means --keep-punctuation here: it is this tool's published flag, and
+  # renaming it would break callers
+  #bcscheck disable=BCS0806
   while (($#)); do
     case $1 in
       -l|--language)
@@ -185,7 +187,7 @@ stopwords() {
 
   local -- lower_text="${input_text,,}"
   local -a filtered_words=()
-  local -A word_counts=()
+  local -iA word_counts=()
 
   if ((keep_punctuation)); then
     # Split on whitespace only, so punctuation stays attached to its word
@@ -198,7 +200,7 @@ stopwords() {
     for word in "${words[@]}"; do
       if [[ ! -v stopwords["$word"] ]]; then
         if ((count_words)); then
-          ((word_counts["$word"]+=1))
+          word_counts[$word]+=1
         else
           filtered_words+=("$word")
         fi
@@ -222,7 +224,7 @@ stopwords() {
       [[ -n $word ]] || continue
       if [[ ! -v stopwords["$word"] ]]; then
         if ((count_words)); then
-          ((word_counts["$word"]+=1))
+          word_counts[$word]+=1
         else
           filtered_words+=("$word")
         fi

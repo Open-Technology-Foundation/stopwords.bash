@@ -51,8 +51,9 @@ readonly SOURCE_DATA="$SCRIPT_DIR/stopwords_data"
 readonly SOURCE_README="$SCRIPT_DIR/README.md"
 readonly SOURCE_LICENSE="$SCRIPT_DIR/LICENSE"
 
-# Messages go to stderr, so colour depends on stderr being a terminal
-if [[ -t 2 ]]; then
+# Colour only when both streams are terminals (BCS0105), so redirected
+# output never carries escape codes
+if [[ -t 1 && -t 2 ]]; then
   declare -r RED=$'\033[1;31m' GREEN=$'\033[1;32m' YELLOW=$'\033[1;33m' BLUE=$'\033[1;34m' NC=$'\033[0m'
 else
   declare -r RED='' GREEN='' YELLOW='' BLUE='' NC=''
@@ -69,6 +70,7 @@ _msg() {
     success) prefix="$GREEN✓$NC " ;;
     warn)    prefix="$YELLOW▲$NC " ;;
     error)   prefix="$RED✗$NC " ;;
+    msg|*)   ;;
   esac
   >&2 printf '%s%s\n' "$prefix" "$*"
 }
@@ -205,12 +207,12 @@ verify_sources() {
   local -i missing=0
 
   if [[ ! -f $SOURCE_SCRIPT ]]; then
-    error "Source script not found: $SOURCE_SCRIPT"
+    error "Source script not found: ${SOURCE_SCRIPT@Q}"
     missing+=1
   fi
 
   if [[ ! -d $SOURCE_DATA ]]; then
-    error "Source data directory not found: $SOURCE_DATA"
+    error "Source data directory not found: ${SOURCE_DATA@Q}"
     missing+=1
   fi
 
@@ -224,7 +226,7 @@ verify_sources() {
 
   if ((missing)); then
     error 'Missing required source files. Cannot proceed with installation.'
-    return 1
+    return 3
   fi
 
   return 0
@@ -236,10 +238,11 @@ cmd_check() {
   info "Checking $PROJECT_NAME installation..."
   msg ''
 
-  if [[ -x $BIN_DIR/$PROJECT_NAME ]]; then
-    success "Script found: $BIN_DIR/$PROJECT_NAME"
+  local -- installed="$BIN_DIR/$PROJECT_NAME"
+  if [[ -x $installed ]]; then
+    success "Script found: $installed"
   else
-    error "Script not found or not executable: $BIN_DIR/$PROJECT_NAME"
+    error "Script not found or not executable: ${installed@Q}"
     errors+=1
   fi
 
@@ -258,21 +261,21 @@ cmd_check() {
   local -- data_dir
   local -i file_count=0
   if ! data_dir=$(data_dir_in_use); then
-    error "Stopwords data not found; searched: ${DATA_SEARCH_PATHS[*]}"
+    error "Stopwords data not found; searched: ${DATA_SEARCH_PATHS[*]@Q}"
     errors+=1
   elif ! file_count=$(count_data_files "$data_dir"); then
-    error "Cannot read data directory: $data_dir"
+    error "Cannot read data directory: ${data_dir@Q}"
     errors+=1
   elif ((file_count >= MIN_DATA_FILES)); then
     success "Stopwords data in use: $data_dir ($file_count files)"
   else
-    error "Data directory incomplete: $data_dir (expected $MIN_DATA_FILES+ files, found $file_count)"
+    error "Data directory incomplete: ${data_dir@Q} (expected $MIN_DATA_FILES+ files, found $file_count)"
     errors+=1
   fi
 
   # An NLTK_DATA that points nowhere is skipped by the script; say so
   if [[ -n ${NLTK_DATA:-} && ! -d ${NLTK_SEARCH_PATHS[0]} ]]; then
-    warn "NLTK_DATA is set, but ${NLTK_SEARCH_PATHS[0]} does not exist (ignored)"
+    warn "NLTK_DATA is set, but ${NLTK_SEARCH_PATHS[0]@Q} does not exist (ignored)"
   fi
 
   if [[ -n $found_path ]]; then
@@ -307,7 +310,7 @@ cmd_install() {
   info "Stopwords data directory: $DATA_DIR"
   msg ''
 
-  verify_sources || return 1
+  verify_sources || return
 
   local -- existing_nltk
   if existing_nltk=$(detect_nltk_stopwords); then

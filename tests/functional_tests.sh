@@ -13,8 +13,9 @@ declare -r SCRIPT_NAME=${SCRIPT_PATH##*/} SCRIPT_DIR=${SCRIPT_PATH%/*}
 declare -r LIB_DIR=${SCRIPT_DIR%/*}
 declare -r STOPWORDS_BIN="$LIB_DIR/stopwords"
 
-# Results go to stdout, so colour depends on stdout being a terminal
-if [[ -t 1 ]]; then
+# Colour only when both streams are terminals (BCS0105), so redirected
+# output never carries escape codes
+if [[ -t 1 && -t 2 ]]; then
   declare -r RED=$'\033[0;31m' GREEN=$'\033[0;32m' BLUE=$'\033[0;34m' NC=$'\033[0m'
 else
   declare -r RED='' GREEN='' BLUE='' NC=''
