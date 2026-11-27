@@ -8,7 +8,7 @@ declare -r USER_PATH=${PATH:-}
 declare -rx PATH=/usr/local/bin:/usr/bin:/bin
 
 # Script metadata (no messaging functions yet, so the failure message is inline)
-declare -r VERSION=1.0.1
+declare -r VERSION=1.1.0
 declare -r PROJECT_NAME=stopwords
 declare -- SCRIPT_PATH
 SCRIPT_PATH=$(realpath -- "$0") \
